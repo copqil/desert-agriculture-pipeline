@@ -1,17 +1,70 @@
-# CEN2901 · تشغيل مصادر البيانات | Source containers
+# Desert Agriculture Water-Loss Reduction: Agro-Climate Data Engineering Pipeline
 
-Extract this ZIP, start a Docker-compatible Linux engine, then open PowerShell in the folder containing compose.yaml.
+CEN2901 Data Engineering project. The pipeline collects weather and soil data for Saudi
+agricultural regions, stores it in PostgreSQL and calculates the daily climatic water deficit
+(reference evapotranspiration minus rainfall).
+
+## Services
+
+| Service | What it does |
+|---|---|
+| `irrigation` | Replays the static irrigation records (GASTAT 2017, SIO 2020 to 2023) as a stream, one record per second, on port 8765 of the local machine. |
+| `weather` | Runs `pipeline.py`: Open-Meteo every hour, NASA POWER once a day, the irrigation stream once at start-up. Loads everything into the database with upserts. |
+| `db` | PostgreSQL 16. The tables are created from `schema.sql` the first time it starts. |
+
+## Run
+
+Start a Docker-compatible engine, open a terminal in this folder, then:
 
 ```powershell
-docker version
 docker compose up --build -d
 docker compose logs weather
+```
+
+The first run requests 30 days of history for each active region. After that the service
+keeps running and collects by itself.
+
+Useful commands:
+
+```powershell
+docker compose ps
+docker compose exec db psql -U agro -d agro -c "\dt"
+docker compose exec db psql -U agro -d agro -c "SELECT source, status, count(*) FROM ingestion_runs GROUP BY 1, 2"
 curl.exe -N http://127.0.0.1:8765/stream
 docker compose down
 ```
 
-خدمة weather تطلب أسبوع 1–7 نوفمبر 2026 لبريدة من NASA وOpen-Meteo مرة واحدة وتحفظ JSON وCSV في مجلد output. بعد نجاحها يمكن أن تظهر Exited (0). خدمة irrigation تبث 24 سجلًا من البيانات السعودية المرفقة حسب ترتيب المصدر، بفاصل ثانية بين السجلات. يبدأ كل اتصال من السجل الأول وينتهي بعد الأخير. المنفذ متاح على جهازك فقط. لمعرفة الحالة افتح http://127.0.0.1:8765/health.
+`docker compose down` stops the services and keeps the data. Adding `-v` also deletes the
+database volume.
 
-If upstream weather is unavailable, replay the included real snapshot with `docker compose run --rm weather python collector.py --sample --out /data`. A live retry is `docker compose run --rm weather`. Use the per-run sources.json to distinguish replay from live capture.
+## Regions
 
-The weather collector targets this fixed pilot week. The static irrigation stream emits the GASTAT Qassim 2017 Table 20 total first, followed by 23 SIO branch-year records (2020–2023). Source links and methods are in irrigation/sources.json and sample/source_requests.json. The one-second delay controls replay pacing and does not describe upstream update frequency.
+The regions are listed in `regions.csv`. Only rows with `is_active` set to `true` are
+collected. To add a region, change `false` to `true` (or add a row) and run
+`docker compose up --build -d` again.
+
+Request volume: one Open-Meteo request per active region per hour and one NASA POWER
+request per active region per day. Three regions need 72 and 3 requests a day; six regions
+need 144 and 6. The Open-Meteo free tier allows fewer than 10,000 requests a day.
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `pipeline.py` | Scheduled ingestion, transformation, validation and load. |
+| `regions.csv` | Monitored regions and their coordinates. |
+| `schema.sql` | PostgreSQL tables, keys and constraints. |
+| `irrigation_server.py` | The static irrigation stream. |
+| `irrigation/` | The static records and their source notes. |
+| `collector.py`, `sample/` | The first pilot collection (Buraydah, 1 to 7 November 2026) and its saved responses. `python collector.py --sample` replays it offline. |
+| `compose.yaml`, `Dockerfile` | Container definitions. |
+
+## Data sources
+
+- NASA POWER Daily API, agroclimatology community: https://power.larc.nasa.gov/
+- Open-Meteo Forecast API (CC BY 4.0, non-commercial use): https://open-meteo.com/
+- GASTAT Agricultural Holdings Survey and Saudi Irrigation Organization open data: see
+  `irrigation/sources.json`.
+
+Both weather sources are gridded model products, so the values are regional indicators and
+not farm-level measurements.

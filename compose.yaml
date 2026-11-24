@@ -4,16 +4,15 @@ services:
     command: ["python", "-u", "irrigation_server.py"]
     ports:
       - "127.0.0.1:8765:8765"
+    restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
   weather:
     build: .
-    # Runs as root with DAC_OVERRIDE so it can write into the ./output folder
-    # that is mounted from the host (needed on Windows with Rancher Desktop).
-    user: "0:0"
-    # Collects one run, saves the raw files in ./output and loads the run into the database.
-    command: ["python", "-u", "load_db.py", "--out", "/data"]
+    # Scheduled pipeline: Open-Meteo every hour, NASA POWER once a day,
+    # the irrigation stream once at start-up. Everything is stored in the database.
+    command: ["python", "-u", "pipeline.py"]
     environment:
       PGHOST: db
       PGDATABASE: agro
@@ -25,10 +24,9 @@ services:
         condition: service_healthy
       irrigation:
         condition: service_started
-    volumes:
-      - ./output:/data
+    restart: unless-stopped
+    read_only: true
     cap_drop: [ALL]
-    cap_add: [DAC_OVERRIDE]
     security_opt: ["no-new-privileges:true"]
   db:
     image: postgres:16-alpine
@@ -42,6 +40,7 @@ services:
       - pgdata:/var/lib/postgresql/data
       # Creates the tables automatically the first time the database starts.
       - ./schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+    restart: unless-stopped
     healthcheck:
       # Checked over TCP, so the database counts as ready only after the tables are created.
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U agro -d agro"]

@@ -1,0 +1,7 @@
+name,latitude,longitude,is_active
+"Buraydah, Qassim",26.36,43.97,true
+"Sakaka, Al-Jouf",29.97,40.21,true
+"Hofuf, Al-Ahsa",25.38,49.59,true
+"Tabuk, Tabuk",28.38,36.57,false
+"Hail, Hail",27.52,41.69,false
+"Taif, Makkah",21.27,40.42,false
