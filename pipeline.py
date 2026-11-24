@@ -6,8 +6,8 @@ What it does
   * at start-up  : reads the static irrigation records from the `irrigation` stream
 Every response is stored unchanged first (raw_api_responses), then flattened, checked against
 the Pandera schemas in schemas.py and loaded with upserts, so repeating a run never duplicates
-rows. After each load the daily
-water-deficit metrics of the region are recalculated.
+rows. After each load the metrics of the region are recalculated: water deficit, growing
+degree days, soil stress and risk index.
 
 Run modes
   python pipeline.py          start the scheduler (the normal mode of the `weather` service)
@@ -45,6 +45,16 @@ NASA_OVERLAP_DAYS = 10   # NASA POWER fills in and revises recent days, so they 
 METEO_OVERLAP_DAYS = 2   # short overlap that also recovers a failed hourly run
 METEO_MAX_PAST_DAYS = 92  # limit of the Open-Meteo forecast API
 PAUSE_SECONDS = 1        # pause between two requests to the same provider (fair use)
+
+# Derived metrics (daily_metrics). The season starts on 1 October.
+SEASON_START = (10, 1)
+METRIC_SETTINGS = {
+    "stress_below": 0.10,       # soil is flagged as stressed below this moisture (m3/m3, 3 to 9 cm)
+    "deficit_reference": 49.0,  # 7-day deficit that counts as the maximum (7 mm a day for 7 days)
+    "moisture_reference": 0.20,  # soil moisture at or above this adds nothing to the risk
+    "deficit_weight": 0.7,      # share of the 7-day deficit in the risk index
+    "moisture_weight": 0.3,     # share of the soil dryness in the risk index
+}
 
 # NASA POWER parameter -> column of climate_daily
 NASA_PARAMS = {
@@ -117,21 +127,56 @@ UPSERT_SOIL = """
         soil_temperature_54cm = COALESCE(EXCLUDED.soil_temperature_54cm, soil_hourly.soil_temperature_54cm)
 """
 
-# Daily deficit = ET0 - rainfall. The 7-day value is stored only when all 7 days are present.
+# Derived metrics of one region, recalculated after every load:
+#   daily deficit   = ET0 - rainfall
+#   7-day deficit   = sum of the last 7 daily deficits, only when all 7 days are present
+#   cumulative GDD  = running sum since 1 October of the daily growing degree days,
+#                     where one day gives (Tmax + Tmin) / 2 limited to the range 0 to 50
+#   soil stress     = daily mean soil moisture at 3 to 9 cm below the threshold
+#   risk index      = 0 to 100, from the 7-day deficit and the soil dryness
 UPSERT_METRICS = """
-    INSERT INTO daily_metrics (region_id, date_utc, daily_water_deficit_mm, deficit_7day_mm)
-    SELECT region_id, date_utc, deficit,
-           CASE WHEN count(deficit) OVER week = 7 THEN sum(deficit) OVER week END
+    INSERT INTO daily_metrics
+        (region_id, date_utc, daily_water_deficit_mm, deficit_7day_mm, cumulative_gdd,
+         soil_stress_flag, risk_index)
+    SELECT region_id, date_utc, deficit, deficit_7day, cumulative_gdd,
+           soil_moisture < %(stress_below)s,
+           -- LEAST and GREATEST ignore missing values, so the index is calculated
+           -- only when both of its inputs are present.
+           CASE WHEN deficit_7day IS NOT NULL AND soil_moisture IS NOT NULL THEN round((100 * (
+               %(deficit_weight)s * LEAST(GREATEST(deficit_7day / %(deficit_reference)s, 0), 1)
+             + %(moisture_weight)s * LEAST(GREATEST(
+                   (%(moisture_reference)s - soil_moisture) / %(moisture_reference)s, 0), 1)
+           ))::numeric, 2) END
     FROM (
-        SELECT region_id, date_utc, et0_fao_evapotranspiration - prectotcorr AS deficit
-        FROM climate_daily
-        WHERE region_id = %s
+        SELECT c.region_id, c.date_utc, s.soil_moisture,
+               c.et0_fao_evapotranspiration - c.prectotcorr AS deficit,
+               CASE WHEN count(c.et0_fao_evapotranspiration - c.prectotcorr) OVER week = 7
+                    THEN sum(c.et0_fao_evapotranspiration - c.prectotcorr) OVER week END AS deficit_7day,
+               CASE WHEN c.t2m_max IS NOT NULL AND c.t2m_min IS NOT NULL
+                    THEN sum(LEAST(GREATEST((c.t2m_max + c.t2m_min) / 2, 0), 50)) OVER season END
+                    AS cumulative_gdd
+        FROM climate_daily c
+        LEFT JOIN (
+            SELECT region_id, (ts AT TIME ZONE 'UTC')::date AS date_utc,
+                   avg(soil_moisture_3_to_9cm) AS soil_moisture
+            FROM soil_hourly
+            WHERE region_id = %(region_id)s
+            GROUP BY 1, 2
+            HAVING count(soil_moisture_3_to_9cm) >= 12
+        ) AS s USING (region_id, date_utc)
+        WHERE c.region_id = %(region_id)s
+        WINDOW week AS (PARTITION BY c.region_id ORDER BY c.date_utc
+                        RANGE BETWEEN INTERVAL '6 days' PRECEDING AND CURRENT ROW),
+               season AS (PARTITION BY c.region_id,
+                                       date_part('year', c.date_utc - make_interval(months => %(season_shift)s))
+                          ORDER BY c.date_utc)
     ) AS daily
-    WINDOW week AS (PARTITION BY region_id ORDER BY date_utc
-                    RANGE BETWEEN INTERVAL '6 days' PRECEDING AND CURRENT ROW)
     ON CONFLICT (region_id, date_utc) DO UPDATE
         SET daily_water_deficit_mm = EXCLUDED.daily_water_deficit_mm,
-            deficit_7day_mm = EXCLUDED.deficit_7day_mm
+            deficit_7day_mm = EXCLUDED.deficit_7day_mm,
+            cumulative_gdd = EXCLUDED.cumulative_gdd,
+            soil_stress_flag = EXCLUDED.soil_stress_flag,
+            risk_index = EXCLUDED.risk_index
 """
 
 UPSERT_IRRIGATION = """
@@ -276,7 +321,9 @@ def irrigation_rows(events, region_ids):
 # Request planning: how far back each request has to go
 # --------------------------------------------------------------------------
 def nasa_url(cur, region, today):
-    window_start = today - timedelta(days=BACKFILL_DAYS)
+    # The history goes back to the start of the season, which the cumulative metric needs.
+    season_start = date(today.year if today.month >= SEASON_START[0] else today.year - 1, *SEASON_START)
+    window_start = min(today - timedelta(days=BACKFILL_DAYS), season_start)
     end = today - timedelta(days=1)
     newest, stored = cur.execute(
         "SELECT max(date_utc), count(*) FROM climate_daily "
@@ -354,7 +401,8 @@ def load_source(source, build_url, store):
                 cur.execute(INSERT_RAW, (region["region_id"], source, url, status,
                                          Jsonb(payload), retrieved))
                 loaded, rejected, newest = store(cur, region, payload, retrieved)
-                cur.execute(UPSERT_METRICS, (region["region_id"],))
+                cur.execute(UPSERT_METRICS, dict(METRIC_SETTINGS, region_id=region["region_id"],
+                                                 season_shift=SEASON_START[0] - 1))
                 cur.execute(INSERT_RUN, (run_id, region["region_id"], source, "success",
                                          loaded, rejected, newest))
             log(f"  {region['name']}: {loaded} rows loaded, {rejected} rejected")
