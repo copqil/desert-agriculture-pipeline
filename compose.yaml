@@ -1,0 +1,20 @@
+services:
+  irrigation:
+    build: .
+    command: ["python", "-u", "irrigation_server.py"]
+    ports:
+      - "127.0.0.1:8765:8765"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+  weather:
+    build: .
+    # Runs as root with DAC_OVERRIDE so it can write into the ./output folder
+    # that is mounted from the host (needed on Windows with Rancher Desktop).
+    user: "0:0"
+    command: ["python", "-u", "collector.py", "--out", "/data"]
+    volumes:
+      - ./output:/data
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]

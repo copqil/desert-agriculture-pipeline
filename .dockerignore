@@ -1,0 +1,8 @@
+*
+!Dockerfile
+!collector.py
+!irrigation_server.py
+!sample/
+!sample/**
+!irrigation/
+!irrigation/**
