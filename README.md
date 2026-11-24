@@ -58,7 +58,8 @@ need 144 and 6. The Open-Meteo free tier allows fewer than 10,000 requests a day
 
 | File | Purpose |
 |---|---|
-| `pipeline.py` | Scheduled ingestion, transformation, validation and load. |
+| `pipeline.py` | Scheduled ingestion, transformation and load. |
+| `schemas.py` | Pandera validation schemas. `docker compose run --rm weather python schemas.py` shows them rejecting wrong rows. |
 | `regions.csv` | Monitored regions and their coordinates. |
 | `schema.sql` | PostgreSQL tables, keys and constraints. |
 | `roles.sql` | Read-only database user for the dashboard. |

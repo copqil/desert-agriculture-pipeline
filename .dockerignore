@@ -3,6 +3,7 @@
 !collector.py
 !irrigation_server.py
 !pipeline.py
+!schemas.py
 !regions.csv
 !sample/
 !sample/**

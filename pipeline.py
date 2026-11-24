@@ -4,8 +4,9 @@ What it does
   * every hour   : one Open-Meteo request per active region (hourly soil data, daily ET0)
   * once a day   : one NASA POWER request per active region (daily weather values)
   * at start-up  : reads the static irrigation records from the `irrigation` stream
-Every response is stored unchanged first (raw_api_responses), then flattened, checked and
-loaded with upserts, so repeating a run never duplicates rows. After each load the daily
+Every response is stored unchanged first (raw_api_responses), then flattened, checked against
+the Pandera schemas in schemas.py and loaded with upserts, so repeating a run never duplicates
+rows. After each load the daily
 water-deficit metrics of the region are recalculated.
 
 Run modes
@@ -30,6 +31,8 @@ from urllib.request import Request, urlopen
 import psycopg
 from apscheduler.schedulers.blocking import BlockingScheduler
 from psycopg.types.json import Jsonb
+
+import schemas
 
 BASE = Path(__file__).resolve().parent
 NASA_URL = os.environ.get("NASA_URL", "https://power.larc.nasa.gov/api/temporal/daily/point")
@@ -186,12 +189,8 @@ def number(value, fill=None):
     return value
 
 
-def outside(value, low, high):
-    return value is not None and not low <= value <= high
-
-
 # --------------------------------------------------------------------------
-# Transformation and validation (no database, no network: easy to test)
+# Transformation (no database, no network: easy to test). Validation rules: schemas.py
 # --------------------------------------------------------------------------
 def nasa_rows(payload):
     """Flatten a NASA POWER response into one row per UTC day."""
@@ -210,21 +209,6 @@ def nasa_rows(payload):
         for parameter, column in NASA_PARAMS.items():
             row[column] = number(series[parameter].get(key), fill)
         yield row
-
-
-def climate_problem(row):
-    """Reason why a daily row must be rejected, or None when it is acceptable."""
-    if outside(row["prectotcorr"], 0, 2000):
-        return "rainfall out of range"
-    if outside(row["rh2m"], 0, 100):
-        return "relative humidity out of range"
-    if any(outside(row[c], -60, 70) for c in ("t2m", "t2m_max", "t2m_min")):
-        return "temperature out of range"
-    if row["t2m_min"] is not None and row["t2m_max"] is not None and row["t2m_min"] > row["t2m_max"]:
-        return "minimum temperature above maximum"
-    if outside(row["allsky_sfc_sw_dwn"], 0, 60) or outside(row["ws10m"], 0, 150):
-        return "radiation or wind out of range"
-    return None
 
 
 def meteo_rows(payload, now):
@@ -260,27 +244,16 @@ def meteo_rows(payload, now):
     return et0_rows, soil_rows
 
 
-def soil_problem(row):
-    if any(outside(row[c], 0, 1) for c in SOIL_MOISTURE):
-        return "soil moisture outside 0 to 1"
-    if any(outside(row[c], -40, 90) for c in SOIL_TEMPERATURE):
-        return "soil temperature out of range"
-    return None
+def check(rows, schema, value_columns, key):
+    """Validate rows with a Pandera schema. Returns (accepted rows, number rejected).
 
-
-def split_rows(rows, problem, value_columns):
-    """Return (good rows, number rejected). Rows without any value are dropped silently."""
-    good, rejected = [], 0
-    for row in rows:
-        if all(row[c] is None for c in value_columns):
-            continue
-        reason = problem(row)
-        if reason:
-            rejected += 1
-            log(f"  rejected {row.get('date_utc') or row.get('ts')}: {reason}")
-        else:
-            good.append(row)
-    return good, rejected
+    Rows without any value are dropped first: they carry no information and are not errors.
+    """
+    rows = [row for row in rows if any(row[c] is not None for c in value_columns)]
+    good, problems = schemas.validate(rows, schema)
+    for number, reason in problems:
+        log(f"  rejected {rows[number][key]}: {reason}")
+    return good, len(rows) - len(good)
 
 
 def irrigation_rows(events, region_ids):
@@ -392,7 +365,8 @@ def load_source(source, build_url, store):
 
 
 def store_nasa(cur, region, payload, retrieved):
-    rows, rejected = split_rows(nasa_rows(payload), climate_problem, list(NASA_PARAMS.values()))
+    rows, rejected = check(nasa_rows(payload), schemas.CLIMATE_SCHEMA,
+                           list(NASA_PARAMS.values()), "date_utc")
     cur.executemany(UPSERT_NASA, [dict(row, region_id=region["region_id"]) for row in rows])
     newest = max((row["date_utc"] for row in rows), default=None)
     newest = newest and datetime(newest.year, newest.month, newest.day, tzinfo=timezone.utc)
@@ -401,14 +375,12 @@ def store_nasa(cur, region, payload, retrieved):
 
 def store_meteo(cur, region, payload, retrieved):
     et0_rows, soil_rows = meteo_rows(payload, retrieved)
-    et0_rows = [row for row in et0_rows if row["et0"] is not None]
-    bad_et0 = [row for row in et0_rows if row["et0"] < 0]
-    et0_rows = [row for row in et0_rows if row["et0"] >= 0]
-    soil_rows, bad_soil = split_rows(soil_rows, soil_problem, SOIL_VARS)
+    et0_rows, bad_et0 = check(et0_rows, schemas.ET0_SCHEMA, ["et0"], "date_utc")
+    soil_rows, bad_soil = check(soil_rows, schemas.SOIL_SCHEMA, SOIL_VARS, "ts")
     cur.executemany(UPSERT_ET0, [dict(row, region_id=region["region_id"]) for row in et0_rows])
     cur.executemany(UPSERT_SOIL, [dict(row, region_id=region["region_id"]) for row in soil_rows])
     newest = max((row["ts"] for row in soil_rows), default=None)
-    return len(et0_rows) + len(soil_rows), len(bad_et0) + bad_soil, newest
+    return len(et0_rows) + len(soil_rows), bad_et0 + bad_soil, newest
 
 
 def job_nasa():
@@ -435,10 +407,17 @@ def job_irrigation():
                 time.sleep(2)
         with connect() as conn, conn.cursor() as cur:
             region_ids = dict(cur.execute("SELECT name, region_id FROM regions").fetchall())
-            rows = list(irrigation_rows(events, region_ids))
-            cur.executemany(UPSERT_IRRIGATION, rows)
-            cur.execute(INSERT_RUN, (run_id, None, "irrigation_stream", "success", len(rows), 0, None))
-        log(f"irrigation_stream: {len(rows)} records loaded")
+            columns = ("region_id", "branch_name", "survey_source", "year",
+                       "total_area_hectares", "irrigated_area_hectares")
+            records = [dict(zip(columns, row)) for row in irrigation_rows(events, region_ids)]
+            good, problems = schemas.validate(records, schemas.IRRIGATION_SCHEMA, list(columns[1:]))
+            for number, reason in problems:
+                log(f"  rejected {records[number]['branch_name']} {records[number]['year']}: {reason}")
+            rejected = len(records) - len(good)
+            cur.executemany(UPSERT_IRRIGATION, [tuple(record[c] for c in columns) for record in good])
+            cur.execute(INSERT_RUN, (run_id, None, "irrigation_stream", "success", len(good),
+                                     rejected, None))
+        log(f"irrigation_stream: {len(good)} records loaded, {rejected} rejected")
     except Exception as exc:
         log(f"irrigation_stream: FAILED ({type(exc).__name__}: {exc})")
         with connect() as conn:
