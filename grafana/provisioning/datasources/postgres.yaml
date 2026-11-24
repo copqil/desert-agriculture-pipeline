@@ -1,0 +1,18 @@
+apiVersion: 1
+
+datasources:
+  - name: AgroDB
+    uid: agrodb
+    type: postgres
+    access: proxy
+    url: db:5432
+    user: grafana_reader
+    secureJsonData:
+      password: grafana_local_dev
+    jsonData:
+      database: agro
+      sslmode: disable
+      postgresVersion: 1600
+      timescaledb: false
+    isDefault: true
+    editable: false
