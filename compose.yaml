@@ -12,9 +12,42 @@ services:
     # Runs as root with DAC_OVERRIDE so it can write into the ./output folder
     # that is mounted from the host (needed on Windows with Rancher Desktop).
     user: "0:0"
-    command: ["python", "-u", "collector.py", "--out", "/data"]
+    # Collects one run, saves the raw files in ./output and loads the run into the database.
+    command: ["python", "-u", "load_db.py", "--out", "/data"]
+    environment:
+      PGHOST: db
+      PGDATABASE: agro
+      PGUSER: agro
+      PGPASSWORD: agro_local_dev
+      IRRIGATION_URL: http://irrigation:8765/stream
+    depends_on:
+      db:
+        condition: service_healthy
+      irrigation:
+        condition: service_started
     volumes:
       - ./output:/data
     cap_drop: [ALL]
     cap_add: [DAC_OVERRIDE]
     security_opt: ["no-new-privileges:true"]
+  db:
+    image: postgres:16-alpine
+    # Local development database. No port is published, so it is reachable
+    # only from the other containers of this project.
+    environment:
+      POSTGRES_DB: agro
+      POSTGRES_USER: agro
+      POSTGRES_PASSWORD: agro_local_dev
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Creates the tables automatically the first time the database starts.
+      - ./schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+    healthcheck:
+      # Checked over TCP, so the database counts as ready only after the tables are created.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U agro -d agro"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:

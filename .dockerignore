@@ -2,6 +2,7 @@
 !Dockerfile
 !collector.py
 !irrigation_server.py
+!load_db.py
 !sample/
 !sample/**
 !irrigation/
