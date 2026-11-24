@@ -1,0 +1,15 @@
+{
+  "site": "Buraydah (representative point), Qassim",
+  "lat": 26.36,
+  "lon": 43.97,
+  "time_standard": "UTC",
+  "period": [
+    "2026-11-01",
+    "2026-11-07"
+  ],
+  "note": "Response JSON captured via HTTPS retrieval for the course exercise. Provider grid coordinates are retained in each payload.",
+  "requests": {
+    "nasa": "https://power.larc.nasa.gov/api/temporal/daily/point?parameters=T2M,PRECTOTCORR&community=AG&longitude=43.97&latitude=26.36&start=20261101&end=20261107&format=JSON&time-standard=UTC",
+    "open_meteo": "https://historical-forecast-api.open-meteo.com/v1/forecast?latitude=26.36&longitude=43.97&start_date=2026-11-01&end_date=2026-11-07&daily=et0_fao_evapotranspiration&timezone=GMT"
+  }
+}

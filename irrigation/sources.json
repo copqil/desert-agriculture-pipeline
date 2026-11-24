@@ -1,0 +1,22 @@
+{
+  "SIO": {
+    "publisher": "Saudi Irrigation Organization",
+    "title": "Total Areas and Irrigated Areas",
+    "url": "https://sio.gov.sa/Home/DownloadGuideFile?fileName=Total_Areas_and_Irrigated_Areas.json&pathName=OpenDataPath",
+    "catalog_url": "https://sio.gov.sa/OpenData/Farm_Areas",
+    "method": "Snapshot of published JSON retrieved independently of the Colab session",
+    "snapshot_date_riyadh": "2026-11-23",
+    "unit": "hectare",
+    "geography": "SIO branch",
+    "license_information": "https://sio.gov.sa/OpenData/Open_Data_en?type=3"
+  },
+  "GASTAT": {
+    "publisher": "General Authority for Statistics",
+    "url": "https://www.stats.gov.sa/sites/default/files/nshr_msh_lhyzt_lzry_lm_2018.pdf",
+    "method": "Manual transcription of the Qassim all-sources total in Table 20",
+    "reference_year": 2017,
+    "publication_year": 2018,
+    "unit": "dunam for holdings area",
+    "geography": "administrative region"
+  }
+}
