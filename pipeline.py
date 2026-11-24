@@ -470,10 +470,13 @@ def main():
     if args.once:
         return
 
-    scheduler = BlockingScheduler(timezone=timezone.utc)
-    scheduler.add_job(job_meteo, "cron", minute=5, id="open_meteo_hourly")
-    scheduler.add_job(job_nasa, "cron", hour=6, minute=20, id="nasa_power_daily")
-    scheduler.add_job(summary, "cron", minute=10, id="summary")
+    # If the computer was asleep at the scheduled minute, the job still runs when it wakes up
+    # (within the grace time), and several missed runs are merged into one.
+    scheduler = BlockingScheduler(timezone=timezone.utc, job_defaults={"coalesce": True})
+    scheduler.add_job(job_meteo, "cron", minute=5, id="open_meteo_hourly", misfire_grace_time=55 * 60)
+    scheduler.add_job(job_nasa, "cron", hour=6, minute=20, id="nasa_power_daily",
+                      misfire_grace_time=12 * 3600)
+    scheduler.add_job(summary, "cron", minute=10, id="summary", misfire_grace_time=55 * 60)
     log("Scheduler started: Open-Meteo every hour at :05 UTC, NASA POWER every day at 06:20 UTC")
     scheduler.start()
 

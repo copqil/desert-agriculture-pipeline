@@ -11,6 +11,7 @@ agricultural regions, stores it in PostgreSQL and calculates the daily climatic 
 | `irrigation` | Replays the static irrigation records (GASTAT 2017, SIO 2020 to 2023) as a stream, one record per second, on port 8765 of the local machine. |
 | `weather` | Runs `pipeline.py`: Open-Meteo every hour, NASA POWER once a day, the irrigation stream once at start-up. Loads everything into the database with upserts. |
 | `db` | PostgreSQL 16. The tables are created from `schema.sql` the first time it starts. |
+| `grafana` | Dashboard on http://localhost:3000 with a region filter and a time-range filter. It reads the database through the read-only user `grafana_reader`. |
 
 ## Run
 
@@ -22,7 +23,13 @@ docker compose logs weather
 ```
 
 The first run requests 30 days of history for each active region. After that the service
-keeps running and collects by itself.
+keeps running and collects by itself. Open http://localhost:3000 to see the dashboard.
+
+If the database was created before `roles.sql` existed, create the dashboard user once:
+
+```powershell
+docker compose exec db psql -U agro -d agro -f /docker-entrypoint-initdb.d/02_roles.sql
+```
 
 Useful commands:
 
@@ -54,6 +61,8 @@ need 144 and 6. The Open-Meteo free tier allows fewer than 10,000 requests a day
 | `pipeline.py` | Scheduled ingestion, transformation, validation and load. |
 | `regions.csv` | Monitored regions and their coordinates. |
 | `schema.sql` | PostgreSQL tables, keys and constraints. |
+| `roles.sql` | Read-only database user for the dashboard. |
+| `grafana/` | The data source and the dashboard, loaded by Grafana at start-up. |
 | `irrigation_server.py` | The static irrigation stream. |
 | `irrigation/` | The static records and their source notes. |
 | `collector.py`, `sample/` | The first pilot collection (Buraydah, 1 to 7 November 2026) and its saved responses. `python collector.py --sample` replays it offline. |

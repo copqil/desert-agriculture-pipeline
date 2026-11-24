@@ -40,6 +40,8 @@ services:
       - pgdata:/var/lib/postgresql/data
       # Creates the tables automatically the first time the database starts.
       - ./schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      # Read-only user for the dashboard.
+      - ./roles.sql:/docker-entrypoint-initdb.d/02_roles.sql:ro
     restart: unless-stopped
     healthcheck:
       # Checked over TCP, so the database counts as ready only after the tables are created.
@@ -47,6 +49,30 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+  grafana:
+    image: grafana/grafana-oss:11.4.0
+    # Dashboard on http://localhost:3000 (this machine only). It opens without a login,
+    # in view-only mode, and reads the database through the read-only user grafana_reader.
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_AUTH_BASIC_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_USERS_DEFAULT_THEME: light
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/agro.json
+    volumes:
+      # The data source and the dashboard are files in this repository.
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
 
 volumes:
   pgdata:
