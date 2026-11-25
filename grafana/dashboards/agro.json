@@ -9,7 +9,7 @@
   "editable": false,
   "graphTooltip": 1,
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "5m",
   "time": {
     "from": "now-30d",
@@ -505,6 +505,127 @@
       }
     },
     {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Water-loss risk index",
+      "description": "Index from 0 to 100: 70 % from the 7-day water deficit (49 mm or more counts as the maximum) and 30 % from soil dryness at 3 to 9 cm (0.20 or wetter adds nothing). A simple indicator defined by the team, not a calibrated agronomic model.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "agrodb"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "agrodb"
+          },
+          "refId": "A",
+          "format": "time_series",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT m.date_utc::timestamp AS time, r.name AS metric, m.risk_index::float8 AS value FROM daily_metrics m JOIN regions r USING (region_id) WHERE $__timeFilter(m.date_utc) AND r.region_id IN (${region:csv}) AND m.risk_index IS NOT NULL ORDER BY 1, 2"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "auto",
+            "pointSize": 4,
+            "spanNulls": false,
+            "axisLabel": "index, 0 to 100"
+          },
+          "min": 0,
+          "max": 100
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 15,
+      "type": "barchart",
+      "title": "Latest risk index by region",
+      "description": "Newest risk index of each region inside the selected time range.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "agrodb"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 13,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "agrodb"
+          },
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT r.name AS \"Region\", latest.risk_index::float8 AS \"Risk index\" FROM regions r JOIN LATERAL ( SELECT m.risk_index FROM daily_metrics m WHERE m.region_id = r.region_id AND m.risk_index IS NOT NULL AND $__timeFilter(m.date_utc) ORDER BY m.date_utc DESC LIMIT 1) AS latest ON TRUE WHERE r.region_id IN (${region:csv}) ORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 80,
+            "lineWidth": 1
+          },
+          "min": 0,
+          "max": 100
+        },
+        "overrides": []
+      },
+      "options": {
+        "xField": "Region",
+        "orientation": "auto",
+        "showValue": "auto",
+        "groupWidth": 0.7,
+        "barWidth": 0.9,
+        "stacking": "none",
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
       "id": 8,
       "type": "timeseries",
       "title": "Soil moisture at 3 to 9 cm (hourly)",
@@ -515,7 +636,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 13,
+        "y": 22,
         "w": 12,
         "h": 9
       },
@@ -573,7 +694,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 13,
+        "y": 22,
         "w": 12,
         "h": 9
       },
@@ -631,7 +752,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 22,
+        "y": 31,
         "w": 12,
         "h": 9
       },
@@ -721,7 +842,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 22,
+        "y": 31,
         "w": 12,
         "h": 9
       },
@@ -769,6 +890,123 @@
       }
     },
     {
+      "id": 16,
+      "type": "timeseries",
+      "title": "Cumulative growing degree days since 1 October",
+      "description": "Running sum of the daily growing degree days from NASA POWER: the mean of the daily maximum and minimum air temperature, limited to the range 0 to 50.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "agrodb"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 40,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "agrodb"
+          },
+          "refId": "A",
+          "format": "time_series",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT m.date_utc::timestamp AS time, r.name AS metric, m.cumulative_gdd::float8 AS value FROM daily_metrics m JOIN regions r USING (region_id) WHERE $__timeFilter(m.date_utc) AND r.region_id IN (${region:csv}) AND m.cumulative_gdd IS NOT NULL ORDER BY 1, 2"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "auto",
+            "pointSize": 4,
+            "spanNulls": false,
+            "axisLabel": "degree days"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 17,
+      "type": "barchart",
+      "title": "Days with soil stress",
+      "description": "A day counts as stressed when the mean soil moisture at 3 to 9 cm is below 0.10.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "agrodb"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 40,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "agrodb"
+          },
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT r.name AS \"Region\", (count(*) FILTER (WHERE m.soil_stress_flag))::float8 AS \"Days with soil stress\", count(m.soil_stress_flag)::float8 AS \"Days with soil data\" FROM daily_metrics m JOIN regions r USING (region_id) WHERE $__timeFilter(m.date_utc) AND r.region_id IN (${region:csv}) GROUP BY 1 ORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 80,
+            "lineWidth": 1
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "xField": "Region",
+        "orientation": "auto",
+        "showValue": "auto",
+        "groupWidth": 0.7,
+        "barWidth": 0.9,
+        "stacking": "none",
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
       "id": 12,
       "type": "barchart",
       "title": "Irrigated area by SIO branch",
@@ -779,7 +1017,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 31,
+        "y": 49,
         "w": 12,
         "h": 9
       },
@@ -838,7 +1076,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 31,
+        "y": 49,
         "w": 12,
         "h": 9
       },
