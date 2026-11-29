@@ -1,0 +1,7 @@
+Data Quality Issues
+
+1. Missing Values: Some weather data may contain missing values, such as NASA POWER fill values (-999).
+2. Inaccurate Data: Manual transcription of GASTAT irrigation statistics into CSV may introduce errors.
+3. Inconsistent Units: Irrigation data uses different units, such as dunams and hectares.
+4. Duplicate Records: Repeated data collection may create duplicate records for the same region and date.
+5. Data Timeliness: Weather data may arrive late or be updated several days after the observation date.
